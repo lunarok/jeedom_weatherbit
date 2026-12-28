@@ -179,7 +179,7 @@ class weatherbit extends eqLogic {
     $lang = explode('_',config::byKey('language'));
     $geo = explode(',',$geolocval);
     $params = 'lat=' . $geo[0] . '&lon=' . $geo[1] . '&lang=' . $lang[0] . '&key=' . $apikey;
-    $cmd_current = $cmd_alerts = $cmd_aqi = $cmd_daily = $cmd_hourly = $cmd_foraqi = $cmd_energy = array();
+    $cmd_current = $cmd_alerts = $cmd_aqi = $cmd_daily = $cmd_hourly = $cmd_foraqi = $cmd_energy = $cmd_weather = $cmd_ag = array();
     foreach ($this->getCmd() as $liste_cmd) {
       switch ($liste_cmd->getConfiguration('category')) {
         case 'alerts':
@@ -212,26 +212,37 @@ class weatherbit extends eqLogic {
   }
 
   public function setWeather($_json, $_category, $_cmdlist) {
+    if (!is_array($_json) || !is_array($_cmdlist)) {
+      return;
+    }
     $list = array("weather::icon", "weather::code", "weather::description", "wind_dir_bis");
     foreach ($_cmdlist as $value) {
       if (in_array($value, $list)) {
         if ($value == 'wind_dir_bis') {
+          if (!isset($_json['wind_dir'])) {
+            continue;
+          }
           $wind_dir_bis = $_json['wind_dir'] > 179 ? $_json['wind_dir'] -180 : $_json['wind_dir'] + 180;
           $this->checkAndUpdateCmd($_category . 'wind_dir_bis', $wind_dir_bis);
         } else {
           $value2 = str_replace('weather::','',$value);
-          $this->checkAndUpdateCmd($_category . $value, $_json['weather'][$value2]);
+          if (isset($_json['weather'][$value2])) {
+            $this->checkAndUpdateCmd($_category . $value, $_json['weather'][$value2]);
+          }
         }
       } else {
+        if (!isset($_json[$value]) && !isset($_json[$value . '_ts'])) {
+          continue;
+        }
         if ($value == 'sunrise' || $value == 'sunset') {
           if ($_category == 'current') {
             $sun = strtotime($_json[$value] . 'UTC');
-            $this->checkAndUpdateCmd($_category . $value, date(Hi,$sun));
+            $this->checkAndUpdateCmd($_category . $value, date('Hi', $sun));
           } else {
-            $this->checkAndUpdateCmd($_category . $value, date(Hi,$_json[$value . '_ts']));
+            $this->checkAndUpdateCmd($_category . $value, date('Hi', $_json[$value . '_ts']));
           }
         } else if ($value == 'moonrise_ts' || $value == 'moonset_ts') {
-          $this->checkAndUpdateCmd($_category . $value, date(Hi,$_json[$value]));
+          $this->checkAndUpdateCmd($_category . $value, date('Hi', $_json[$value]));
         }else {
           $this->checkAndUpdateCmd($_category . $value, $_json[$value]);
         }
@@ -239,13 +250,40 @@ class weatherbit extends eqLogic {
     }
   }
 
+  /**
+   * Met à jour les commandes météo d'une échéance, si l'API l'a renvoyée et si les commandes existent
+   */
+  public function setStep($_json, $_index, $_step, $_cmdlist) {
+    if (isset($_json['data'][$_index]) && isset($_cmdlist[$_step])) {
+      $this->setWeather($_json['data'][$_index], $_step, $_cmdlist[$_step]);
+    }
+  }
+
+  /**
+   * Met à jour les commandes simples d'une échéance, si l'API l'a renvoyée et si les commandes existent
+   */
+  public function setValues($_json, $_index, $_step, $_cmdlist) {
+    if (!isset($_json['data'][$_index]) || !isset($_cmdlist[$_step])) {
+      return;
+    }
+    foreach ($_cmdlist[$_step] as $value) {
+      $key = ($value == 'avg_temp' && !isset($_json['data'][$_index][$value])) ? 'temp' : $value;
+      if (isset($_json['data'][$_index][$key])) {
+        $this->checkAndUpdateCmd($_step . $value, $_json['data'][$_index][$key]);
+      }
+    }
+  }
+
   public function getCurrent($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('current', $_params);
-    $this->setWeather($parsed_json['data'][0], 'current', $_cmdlist['current']);
+    $this->setStep($parsed_json, 0, 'current', $_cmdlist);
   }
 
   public function getAlerts($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('alerts', $_params);
+    if (!isset($parsed_json['alerts'])) {
+      return;
+    }
     $alert = array();
     foreach ($parsed_json['alerts'] as $value) {
       $alert[] = $value['title'] . ' - ' . $value['description'];
@@ -255,99 +293,55 @@ class weatherbit extends eqLogic {
 
   public function getAirquality($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('current/airquality', $_params);
-    foreach ($_cmdlist['current'] as $value) {
-      $this->checkAndUpdateCmd('current'.$value, $parsed_json['data'][0][$value]);
-    }
+    $this->setValues($parsed_json, 0, 'current', $_cmdlist);
   }
 
   public function getForecastDaily($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('forecast/daily', $_params);
-    $this->setWeather($parsed_json['data'][0], 'daily0', $_cmdlist['daily0']);
-    $this->setWeather($parsed_json['data'][1], 'daily1', $_cmdlist['daily1']);
-    $this->setWeather($parsed_json['data'][2], 'daily2', $_cmdlist['daily2']);
-    $this->setWeather($parsed_json['data'][3], 'daily3', $_cmdlist['daily3']);
+    for ($i = 0; $i <= 3; $i++) {
+      $this->setStep($parsed_json, $i, 'daily' . $i, $_cmdlist);
+    }
   }
 
   public function getForecastHourly($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('forecast/hourly', $_params);
-    $this->setWeather($parsed_json['data'][0], 'hourly1', $_cmdlist['hourly1']);
-    $this->setWeather($parsed_json['data'][1], 'hourly6', $_cmdlist['hourly2']);
-    $this->setWeather($parsed_json['data'][2], 'hourly2', $_cmdlist['hourly3']);
-    $this->setWeather($parsed_json['data'][3], 'hourly3', $_cmdlist['hourly4']);
-    $this->setWeather($parsed_json['data'][4], 'hourly4', $_cmdlist['hourly5']);
-    $this->setWeather($parsed_json['data'][5], 'hourly5', $_cmdlist['hourly6']);
+    for ($i = 1; $i <= 6; $i++) {
+      $this->setStep($parsed_json, $i - 1, 'hourly' . $i, $_cmdlist);
+    }
   }
 
   public function getForecastAirquality($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('forecast/airquality', $_params);
-    foreach ($_cmdlist['forecast1'] as $value) {
-      $this->checkAndUpdateCmd('forecast1' . $value, $parsed_json['data'][0][$value]);
-    }
-    foreach ($_cmdlist['forecast2'] as $value) {
-      $this->checkAndUpdateCmd('forecast2' . $value, $parsed_json['data'][1][$value]);
-    }
-    foreach ($_cmdlist['forecast24'] as $value) {
-      $this->checkAndUpdateCmd('forecast24' . $value, $parsed_json['data'][23][$value]);
-    }
+    $this->setValues($parsed_json, 0, 'forecast1', $_cmdlist);
+    $this->setValues($parsed_json, 1, 'forecast2', $_cmdlist);
+    $this->setValues($parsed_json, 23, 'forecast24', $_cmdlist);
   }
 
   public function getForecastEnergy($_params, $_cmdlist) {
     $_params = $_params . '&threshold=' . $this->getConfiguration('treshold', '20');
     $parsed_json = $this->callWeatherbit('forecast/energy', $_params);
-    foreach ($_cmdlist['daily0'] as $value) {
-      if ($value == 'avg_temp') {
-        $this->checkAndUpdateCmd('daily0' . $value, $parsed_json['data'][0]['temp']);
-      } else {
-        $this->checkAndUpdateCmd('daily0' . $value, $parsed_json['data'][0][$value]);
-      }
-    }
-    foreach ($_cmdlist['daily1'] as $value) {
-      if ($value == 'avg_temp') {
-        $this->checkAndUpdateCmd('daily1' . $value, $parsed_json['data'][1]['temp']);
-      } else {
-        $this->checkAndUpdateCmd('daily1' . $value, $parsed_json['data'][1][$value]);
-      }
-    }
-    foreach ($_cmdlist['daily2'] as $value) {
-      if ($value == 'avg_temp') {
-        $this->checkAndUpdateCmd('daily2' . $value, $parsed_json['data'][2]['temp']);
-      } else {
-        $this->checkAndUpdateCmd('daily2' . $value, $parsed_json['data'][2][$value]);
-      }
-    }
-    foreach ($_cmdlist['daily3'] as $value) {
-      if ($value == 'avg_temp') {
-        $this->checkAndUpdateCmd('daily3' . $value, $parsed_json['data'][3]['temp']);
-      } else {
-        $this->checkAndUpdateCmd('daily3' . $value, $parsed_json['data'][3][$value]);
-      }
+    for ($i = 0; $i <= 3; $i++) {
+      $this->setValues($parsed_json, $i, 'daily' . $i, $_cmdlist);
     }
   }
 
   public function getForecastAgweather($_params, $_cmdlist) {
     $parsed_json = $this->callWeatherbit('forecast/agweather', $_params);
-    foreach ($_cmdlist['daily0'] as $value) {
-      $this->checkAndUpdateCmd('daily0' . $value, $parsed_json['data'][0][$value]);
-    }
-    foreach ($_cmdlist['daily1'] as $value) {
-      $this->checkAndUpdateCmd('daily1' . $value, $parsed_json['data'][1][$value]);
-    }
-    foreach ($_cmdlist['daily2'] as $value) {
-      $this->checkAndUpdateCmd('daily2' . $value, $parsed_json['data'][2][$value]);
-    }
-    foreach ($_cmdlist['daily3'] as $value) {
-      $this->checkAndUpdateCmd('daily3' . $value, $parsed_json['data'][3][$value]);
+    for ($i = 0; $i <= 3; $i++) {
+      $this->setValues($parsed_json, $i, 'daily' . $i, $_cmdlist);
     }
   }
 
   public function getUsage() {
     $parsed_json = $this->callWeatherbit('subscription/usage', 'key=' . $this->getConfiguration('apikey', ''));
-    log::add('weatherbit', 'debug', 'Appel API restants : ' . $parsed_json['calls_remaining']);
+    if (isset($parsed_json['calls_remaining'])) {
+      log::add('weatherbit', 'debug', 'Appel API restants : ' . $parsed_json['calls_remaining']);
+    }
   }
 
   public function callWeatherbit($_uri, $_params) {
     $url = 'https://api.weatherbit.io/v2.0/' . $_uri . '?' . $_params;
-    log::add('weatherbit', 'debug', 'url : ' . $url);
+    log::add('weatherbit', 'debug', 'url : ' . preg_replace('/([?&]key=)[^&]*/', '$1***', $url));
     $request_http = new com_http($url);
     $request_http->setNoReportError(true);
     $json_string = $request_http->exec(8);

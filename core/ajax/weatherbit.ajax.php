@@ -34,6 +34,7 @@ try {
   }
 
   if (init('action') == 'loadingData') {
+    $value = '';
     if (init('value') == '0') {
       foreach (eqLogic::byType('weatherbit', true) as $eqLogic) {
         $value = $eqLogic->getId();
@@ -50,6 +51,7 @@ try {
   }
 
   if (init('action') == 'getWeatherbit') {
+    $return = array();
     foreach (eqLogic::byType('weatherbit', true) as $eqLogic) {
       if ($eqLogic->getIsEnable() == 0 || $eqLogic->getIsVisible() == 0) {
         continue;
@@ -62,6 +64,6 @@ try {
   throw new Exception(__('Aucune methode correspondante à : ', __FILE__) . init('action'));
   /*     * *********Catch exeption*************** */
 } catch (Exception $e) {
-  ajax::error(displayExeption($e), $e->getCode());
+  ajax::error(displayException($e), $e->getCode());
 }
 ?>
